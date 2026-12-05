@@ -4,8 +4,7 @@
 
 #include "rules.h"
 
-#define EXPECTED_RULES 112
-#define EXPECTED_PER_CATEGORY 14
+#define EXPECTED_RULES 113
 #define CATEGORY_COUNT 8
 
 int main(void)
@@ -21,6 +20,10 @@ int main(void)
         "AUTHORITY_MANIPULATION"
     };
 
+    const int expectedCounts[CATEGORY_COUNT] = {
+        14, 14, 14, 14, 14, 15, 14, 14
+    };
+
     int passed = 0;
     int total = 5;
     int categoryCounts[CATEGORY_COUNT] = {0};
@@ -29,18 +32,19 @@ int main(void)
     int countCorrect = 1;
 
     printf("========================================\n");
-    printf("       DSEL v0.5 RULE DATABASE TEST\n");
+    printf("       DSEL v0.7 RULE DATABASE TEST\n");
     printf("========================================\n");
 
     // TEST 1: Total signature count
     printf("\nTEST 1: Total signature count\n");
 
     if (INJECTION_RULE_COUNT == EXPECTED_RULES) {
-        printf("PASS: Exactly 112 signatures defined.\n");
+        printf("PASS: Exactly %d signatures defined.\n",
+               EXPECTED_RULES);
         passed++;
     } else {
-        printf("FAIL: Expected 112, found %d.\n",
-               INJECTION_RULE_COUNT);
+        printf("FAIL: Expected %d, found %d.\n",
+               EXPECTED_RULES, INJECTION_RULE_COUNT);
     }
 
     // TEST 2: Category distribution
@@ -63,14 +67,17 @@ int main(void)
     }
 
     for (int i = 0; i < CATEGORY_COUNT; i++) {
-        printf("%s: %d\n", categories[i], categoryCounts[i]);
+        printf("%s: %d (Expected: %d)\n",
+               categories[i],
+               categoryCounts[i],
+               expectedCounts[i]);
 
-        if (categoryCounts[i] != EXPECTED_PER_CATEGORY)
+        if (categoryCounts[i] != expectedCounts[i])
             countCorrect = 0;
     }
 
     if (countCorrect) {
-        printf("PASS: All 8 categories contain 14 signatures.\n");
+        printf("PASS: Category distribution is correct.\n");
         passed++;
     } else {
         printf("FAIL: Incorrect category distribution.\n");
@@ -133,7 +140,8 @@ int main(void)
     }
 
     if (allFound) {
-        printf("PASS: All 112 signatures stored and retrieved.\n");
+        printf("PASS: All %d signatures stored and retrieved.\n",
+               INJECTION_RULE_COUNT);
         passed++;
     } else {
         printf("FAIL: Some signatures could not be retrieved.\n");

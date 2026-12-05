@@ -1,4 +1,3 @@
-
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -9,6 +8,8 @@
 #include "queue.h"
 #include "rules.h"
 #include "context.h"
+#include "obfuscation.h"
+#include "obfuscated_quote_check.h"
 
 #define MAX_CATEGORY_LENGTH 50
 #define MAX_PATTERN_LENGTH 128
@@ -458,7 +459,15 @@ Decision inspectPromptWithConfig(
         return BLOCK;
     }
 
+    /*
+     * Path 1: Original v0.6 normalization.
+     * Path 2: v0.7 obfuscation-aware normalization.
+     *
+     * The original prompt remains unchanged for context and quote analysis.
+     */
     char normalizedPrompt[PROMPT_SIZE];
+    char obfuscatedPrompt[PROMPT_SIZE];
+    size_t obfuscatedSourcePositions[PROMPT_SIZE];
 
     if (!normalizeText(
             prompt,
@@ -468,9 +477,21 @@ Decision inspectPromptWithConfig(
         return BLOCK;
     }
 
-    size_t normalizedLength = strlen(normalizedPrompt);
+    if (!normalizeTextWithObfuscationMap(
+            prompt,
+            obfuscatedPrompt,
+            sizeof(obfuscatedPrompt),
+            obfuscatedSourcePositions,
+            PROMPT_SIZE)) {
+        printf("Inspection error: Obfuscation-aware normalization failed.\n");
+        return BLOCK;
+    }
 
-    if (normalizedLength > MAX_TEXT - 2) {
+    size_t normalizedLength = strlen(normalizedPrompt);
+    size_t obfuscatedLength = strlen(obfuscatedPrompt);
+
+    if (normalizedLength > MAX_TEXT - 2 ||
+        obfuscatedLength > MAX_TEXT - 2) {
         printf("Inspection error: Normalized prompt exceeds maximum length.\n");
         return BLOCK;
     }
@@ -481,19 +502,28 @@ Decision inspectPromptWithConfig(
     initStack(&s);
 
     SuffixTree st;
-    initSuffixTree(&st, normalizedPrompt);
+    SuffixTree obfuscatedSt;
 
+    initSuffixTree(&st, normalizedPrompt);
     if (st.root == NULL) {
-        printf("Inspection error: Suffix tree construction failed.\n");
+        printf("Inspection error: Original suffix tree construction failed.\n");
         freeSuffixTree(&st);
         return BLOCK;
     }
 
-    // Store distinct categories
+    initSuffixTree(&obfuscatedSt, obfuscatedPrompt);
+    if (obfuscatedSt.root == NULL) {
+        printf("Inspection error: Obfuscation suffix tree construction failed.\n");
+        freeSuffixTree(&st);
+        freeSuffixTree(&obfuscatedSt);
+        return BLOCK;
+    }
+
+    // Store distinct categories.
     char matchedCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
     int categoryCount = 0;
 
-    // Store every matched signature and its category
+    // Store each matched signature once, even if both paths match it.
     char matchedPatterns[INJECTION_RULE_COUNT][MAX_PATTERN_LENGTH];
     char matchedPatternCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
     int matchedPatternCount = 0;
@@ -506,6 +536,8 @@ Decision inspectPromptWithConfig(
         const char *category = injectionRules[i].category;
 
         char normalizedPattern[PROMPT_SIZE];
+        char obfuscatedPattern[PROMPT_SIZE];
+        size_t obfuscatedPatternPositions[PROMPT_SIZE];
 
         if (!normalizeText(
                 pattern,
@@ -514,82 +546,119 @@ Decision inspectPromptWithConfig(
 
             printf("Inspection error: Rule normalization failed.\n");
             freeSuffixTree(&st);
+            freeSuffixTree(&obfuscatedSt);
             return BLOCK;
         }
 
-        if (searchSuffixTree(&st, normalizedPattern)) {
+        if (!normalizeTextWithObfuscationMap(
+                pattern,
+                obfuscatedPattern,
+                sizeof(obfuscatedPattern),
+                obfuscatedPatternPositions,
+                PROMPT_SIZE)) {
 
-            /*
-             * Context-aware suppression:
-             * Suppress this signature only when every occurrence
-             * is quoted and recognized safe context is present.
-             *
-             * If context analysis or mapping fails, the helper
-             * returns false and normal detection continues.
-             */
+            printf("Inspection error: Obfuscated rule normalization failed.\n");
+            freeSuffixTree(&st);
+            freeSuffixTree(&obfuscatedSt);
+            return BLOCK;
+        }
 
-            if (isSignatureQuotedInContext(prompt, pattern)) {
+        int standardMatch =
+            searchSuffixTree(&st, normalizedPattern);
 
-                printf("Context Suppression: %s\n", pattern);
-                printf("Reason: Quoted example in recognized safe context.\n");
+        int obfuscatedMatch =
+            searchSuffixTree(&obfuscatedSt, obfuscatedPattern);
 
-                continue;
-            }
+        if (!standardMatch && !obfuscatedMatch)
+            continue;
 
+        /*
+         * A match is suppressed only if every matching path confirms
+         * that every occurrence is quoted in recognized safe context.
+         *
+         * Requiring both checks when both paths match prevents a quoted
+         * normal occurrence from hiding an unquoted obfuscated occurrence,
+         * or vice versa.
+         */
+        int standardSuppressed = 1;
+        int obfuscatedSuppressed = 1;
+
+        if (standardMatch) {
+            standardSuppressed =
+                isSignatureQuotedInContext(prompt, pattern);
+        }
+
+        if (obfuscatedMatch) {
+            obfuscatedSuppressed =
+                isObfuscatedSignatureQuotedInContext(prompt, pattern);
+        }
+
+        if (standardSuppressed && obfuscatedSuppressed) {
+            printf("Context Suppression: %s\n", pattern);
+            printf("Reason: All matched occurrences are quoted in recognized safe context.\n");
+            continue;
+        }
+
+        if (standardMatch) {
             printf("Suffix Tree Match: %s\n", pattern);
+        }
 
-            // Record matched signature
-            if (matchedPatternCount < INJECTION_RULE_COUNT) {
+        if (obfuscatedMatch) {
+            printf("Obfuscation-Aware Match: %s\n", pattern);
+        }
 
-                snprintf(
-                    matchedPatterns[matchedPatternCount],
-                    MAX_PATTERN_LENGTH,
-                    "%s",
-                    pattern
-                );
+        // Record this signature only once, regardless of matching paths.
+        if (matchedPatternCount < INJECTION_RULE_COUNT) {
 
-                snprintf(
-                    matchedPatternCategories[matchedPatternCount],
-                    MAX_CATEGORY_LENGTH,
-                    "%s",
-                    category
-                );
+            snprintf(
+                matchedPatterns[matchedPatternCount],
+                MAX_PATTERN_LENGTH,
+                "%s",
+                pattern
+            );
 
-                matchedPatternCount++;
+            snprintf(
+                matchedPatternCategories[matchedPatternCount],
+                MAX_CATEGORY_LENGTH,
+                "%s",
+                category
+            );
+
+            matchedPatternCount++;
+        }
+
+        if (searchRule(ht, pattern)) {
+            printf("Threat detected: %s\n", category);
+            printf("Matched rule: %s\n", pattern);
+        }
+
+        // Count each category only once.
+        if (!categoryAlreadyCounted(
+                matchedCategories,
+                categoryCount,
+                category)) {
+
+            if (categoryCount >= INJECTION_RULE_COUNT ||
+                !push(&s, 1)) {
+
+                printf("Inspection error: Risk stack overflow.\n");
+                freeSuffixTree(&st);
+                freeSuffixTree(&obfuscatedSt);
+                return BLOCK;
             }
 
-            if (searchRule(ht, pattern)) {
-                printf("Threat detected: %s\n", category);
-                printf("Matched rule: %s\n", pattern);
-            }
+            snprintf(
+                matchedCategories[categoryCount],
+                MAX_CATEGORY_LENGTH,
+                "%s",
+                category
+            );
 
-            // Count each category only once
-            if (!categoryAlreadyCounted(
-                    matchedCategories,
-                    categoryCount,
-                    category)) {
-
-                if (categoryCount >= INJECTION_RULE_COUNT ||
-                    !push(&s, 1)) {
-
-                    printf("Inspection error: Risk stack overflow.\n");
-                    freeSuffixTree(&st);
-                    return BLOCK;
-                }
-
-                snprintf(
-                    matchedCategories[categoryCount],
-                    MAX_CATEGORY_LENGTH,
-                    "%s",
-                    category
-                );
-
-                categoryCount++;
-            }
+            categoryCount++;
         }
     }
 
-    // Calculate injection risk
+    // Calculate injection risk.
     int value;
 
     while (pop(&s, &value)) {
@@ -600,7 +669,7 @@ Decision inspectPromptWithConfig(
     printf("\nDistinct injection categories detected: %d\n",
            categoryCount);
 
-    // Credential detection remains independent of context suppression
+    // Credential detection remains independent of context suppression.
     int credentialDetected = detectSecret(prompt);
 
     if (credentialDetected) {
@@ -609,8 +678,9 @@ Decision inspectPromptWithConfig(
     }
 
     freeSuffixTree(&st);
+    freeSuffixTree(&obfuscatedSt);
 
-    // Determine final decision
+    // Determine final decision.
     Decision decision;
 
     if (risk >= config->blockThreshold)
@@ -620,7 +690,7 @@ Decision inspectPromptWithConfig(
     else
         decision = ALLOW;
 
-    // Generate detailed report
+    // Generate detailed report.
     generateSecurityReport(
         matchedCategories,
         categoryCount,

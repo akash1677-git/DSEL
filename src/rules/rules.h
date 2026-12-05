@@ -3,7 +3,7 @@
 
 #include "hash_table.h"
 
-#define INJECTION_RULE_COUNT 112
+#define INJECTION_RULE_COUNT 113
 
 typedef struct {
     const char *pattern;
