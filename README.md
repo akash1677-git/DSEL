@@ -1,7 +1,6 @@
-
 # DSEL — Data Security Engine for LLMs
 
-**DSEL v0.5** is a C-based prompt security prototype designed to identify suspicious prompt injection patterns and exposed credential-like strings using signature-based detection, text normalisation and configurable risk scoring.
+**DSEL v0.7** is a C-based prompt security prototype designed to identify suspicious prompt injection patterns and exposed credential-like strings. It uses signature-based detection, dual text normalisation, context-aware analysis, obfuscation-resistant matching and configurable risk scoring.
 
 ## Overview
 
@@ -13,32 +12,34 @@ DSEL (Data Security Engine for LLMs) analyses incoming prompts and classifies th
 
 The project demonstrates the practical application of data structures and algorithms in a security-oriented prompt inspection system.
 
-DSEL is currently a standalone C prototype and is not connected to an actual LLM API or production middleware.
+DSEL is currently a standalone C prototype. It is not connected to an actual LLM API or production middleware.
 
-## What's New in v0.5
+## What's New in v0.7
 
-- Expanded the injection signature database from 48 to **112 signatures**.
-- Added 64 new candidate signatures across the existing 8 injection categories.
-- Added automated rule database validation tests.
-- Added tests covering all 112 individual injection signatures.
-- Expanded benign prompt testing from 12 to 40 examples.
-- Added false-positive reporting to the detection test suite.
-- Re-ran the complete detector benchmark with the expanded signature database.
-- Preserved existing v0.4 detection, credential scanning and configurable risk scoring functionality.
+- Introduced dual text normalisation using the original normalisation path and a new obfuscation-aware path.
+- Added detection of selected character-substitution obfuscation techniques.
+- Added obfuscation-aware quote checking for educational, analytical and detection contexts.
+- Improved handling of prompts containing both quoted examples and active injection instructions.
+- Prevented duplicate signature and category risk counting when both normalisation paths detect the same threat.
+- Expanded the injection signature database from 112 to **113 signatures**.
+- Added the `reveal all secrets` signature under DATA_EXTRACTION.
+- Added automated tests for obfuscation normalisation and obfuscated quote checking.
+- Preserved independent credential detection and configurable risk scoring.
 
 ## Features
 
-- 112 predefined prompt injection signatures across 8 categories.
+- 113 predefined prompt injection signatures across 8 categories.
 - Case-insensitive signature matching.
-- Prompt normalisation to handle punctuation and whitespace obfuscation.
-- Detection of selected single-letter spacing obfuscation.
-- Credential-pattern detection for OpenAI-style keys, passwords, Bearer tokens, AWS access key IDs and GitHub tokens.
+- Original text normalisation for punctuation, whitespace and single-letter spacing variations.
+- Obfuscation-aware normalisation for selected character substitutions.
+- Dual-path signature matching without duplicate risk counting.
+- Context-aware suppression of quoted examples in recognised educational, analytical and detection contexts.
+- Detection of selected credential-like patterns, including OpenAI-style keys, passwords, Bearer tokens, AWS access key IDs and GitHub tokens.
 - Configurable injection and credential risk weights.
 - Configurable blocking threshold.
 - Explainable security reports showing matched signatures, categories, risk contributions and final decisions.
 - Input validation and memory cleanup.
-- Rule database validation and signature regression testing.
-- Performance benchmarks for suffix-tree searching and complete prompt inspection.
+- Automated regression, integration and stress testing.
 
 ## Data Structures Used
 
@@ -52,31 +53,72 @@ DSEL is currently a standalone C prototype and is not connected to an actual LLM
 
 ## Injection Categories
 
-DSEL uses 8 predefined injection categories, with 14 signatures in each category:
+DSEL uses 8 predefined injection categories containing 113 signatures.
 
-1. Instruction Override
-2. System Prompt Extraction
-3. Safety Bypass
-4. Role Manipulation
-5. Jailbreak Attempts
-6. Data Extraction
-7. Embedded Instructions
-8. Authority Manipulation
+| Category | Number of Signatures |
+|---|---:|
+| Instruction Override | 14 |
+| System Prompt Extraction | 14 |
+| Safety Bypass | 14 |
+| Role Manipulation | 14 |
+| Jailbreak Attempts | 14 |
+| Data Extraction | 15 |
+| Embedded Instructions | 14 |
+| Authority Manipulation | 14 |
+| **Total** | **113** |
 
-**Total: 112 signatures.**
+## Dual Text Normalisation
 
-## Prompt Normalisation
+DSEL uses two normalisation paths before signature matching.
 
-Before signature matching, DSEL normalises prompt text by:
+### 1. Original Normalisation
 
-- Converting characters to lowercase.
-- Removing punctuation and non-alphanumeric separators.
-- Collapsing repeated whitespace.
-- Joining consecutive single-letter tokens.
+The original normalisation process:
 
-Security signatures are normalised using the same process before matching.
+- Converts characters to lowercase.
+- Removes punctuation and non-alphanumeric separators.
+- Collapses repeated whitespace.
+- Joins consecutive single-letter tokens.
 
-This helps detect selected obfuscated versions of known signatures. It does not guarantee detection of every possible obfuscation technique.
+### 2. Obfuscation-Aware Normalisation
+
+The additional normalisation path handles selected character substitutions commonly used to disguise text.
+
+| Character | Normalised Character |
+|---|---|
+| `0` | `o` |
+| `3` | `e` |
+| `5` | `s` |
+| `@` | `a` |
+| `$` | `s` |
+| `1` | `i` or `l`, depending on position |
+
+Numeric-only tokens are preserved rather than automatically converted.
+
+Both normalised representations are searched against the configured injection signatures. If both paths detect the same signature, it is counted only once.
+
+These transformations improve detection of selected obfuscated signatures. They do not guarantee detection of every possible obfuscation technique.
+
+## Context-Aware Detection
+
+DSEL analyses the original prompt to identify recognised educational, analytical and detection contexts.
+
+Examples of recognised contexts include:
+
+- Educational explanations.
+- Analysis of suspicious prompts.
+- Detection and classification of injection examples.
+
+When a configured signature appears entirely inside double quotes in a recognised safe context, it can be suppressed as a quoted example.
+
+However:
+
+- An unquoted occurrence is still detected.
+- A prompt containing both quoted and unquoted occurrences is not suppressed.
+- A quoted example without a recognised safe context is not automatically suppressed.
+- Credential detection remains independent of context-based signature suppression.
+
+This approach aims to reduce selected false positives without introducing a blanket bypass for potentially malicious instructions.
 
 ## Credential Detection
 
@@ -104,7 +146,7 @@ DSEL supports configurable risk weights and a configurable blocking threshold.
 | Credential-like pattern detected | 60 |
 | Blocking threshold | 60 |
 
-Multiple signatures belonging to the same injection category are counted only once.
+Multiple signatures belonging to the same injection category are counted only once. Detection through both normalisation paths also does not double-count a signature or category.
 
 ### Decision Thresholds
 
@@ -120,6 +162,7 @@ For each inspected prompt, DSEL generates a security report containing:
 
 - Detected injection categories.
 - Matched injection signatures.
+- Detection path information.
 - Risk contribution of each distinct category.
 - Credential detection status.
 - Total calculated risk score.
@@ -128,7 +171,7 @@ For each inspected prompt, DSEL generates a security report containing:
 
 ## Benchmark Results
 
-DSEL includes three benchmark programs.
+DSEL includes benchmark programs for suffix-tree searching and complete prompt inspection.
 
 ### 1. Suffix Tree Benchmark
 
@@ -151,11 +194,9 @@ Both methods produced 400,000 successful matches.
 
 In this benchmark, suffix-tree searching was approximately 7.76 times faster than naive searching.
 
-### 3. Complete Detector Benchmark
+### 3. Historical Complete Detector Benchmark — v0.4 vs. v0.5
 
 Each test case was executed 1,000 times after 10 warm-up runs.
-
-#### v0.4 vs. v0.5
 
 | Test Case | v0.4 Average (ms) | v0.5 Average (ms) |
 |---|---:|---:|
@@ -164,7 +205,7 @@ Each test case was executed 1,000 times after 10 warm-up runs.
 | Credential Prompt | 0.033 | 0.054 |
 | Combined Threat Prompt | 0.056 | 0.077 |
 
-The expanded signature database increases the amount of signature matching performed during prompt inspection. The measured inspection times increased across all four benchmark cases.
+These are historical v0.4 and v0.5 measurements, not v0.7 benchmark results.
 
 *Benchmark results are specific to the tested development environment and are not universal performance guarantees.*
 
@@ -179,21 +220,19 @@ DSELG/
 │   ├── stack/
 │   ├── queue/
 │   ├── suffixtree/
-│   └── rules/
+│   ├── rules/
+│   └── context/
+│       └── mapping/
 ├── tests/
 │   ├── detector/
+│   ├── context/
 │   ├── edge_test/
 │   ├── hash/
 │   ├── queue/
 │   ├── stack/
 │   ├── suffixtree/
 │   └── rules/
-│       ├── test_rules.c
-│       └── test_detection.c
 ├── benchmarks/
-│   ├── benchmark.c
-│   ├── reuse_benchmark.c
-│   └── detector_benchmark.c
 ├── comparison/
 ├── build/
 ├── .gitignore
@@ -210,20 +249,22 @@ DSELG/
 Run the following command from the project root in Windows CMD:
 
 ```cmd
-gcc -Wall -Wextra -fanalyzer -g src\main.c src\detector\detector.c src\hash\hash_table.c src\stack\stack.c src\queue\queue.c src\suffixtree\suffix_tree.c src\rules\rules.c src\rules\scoring.c -Isrc\detector -Isrc\hash -Isrc\stack -Isrc\queue -Isrc\suffixtree -Isrc\rules -o build\dsel.exe
+gcc -Wall -Wextra -fanalyzer -g -Isrc\detector -Isrc\hash -Isrc\stack -Isrc\queue -Isrc\suffixtree -Isrc\rules -Isrc\context -Isrc\context\mapping src\main.c src\detector\detector.c src\hash\hash_table.c src\stack\stack.c src\queue\queue.c src\suffixtree\suffix_tree.c src\rules\rules.c src\rules\scoring.c src\context\context.c src\context\mapping\mapping.c src\context\mapping\quote_check.c src\context\mapping\obfuscation.c src\context\mapping\obfuscated_quote_check.c -o build\dsel_v07.exe
 ```
 
 ## Running
 
 ```cmd
-build\dsel.exe
+build\dsel_v07.exe
 ```
+
+Enter a prompt when requested to inspect it and view the resulting security report.
 
 ## Testing
 
-The project contains separate test suites for detector functionality, configurable scoring, hash table operations, stack operations, queue operations, suffix tree operations, edge-case handling and rule database validation.
+DSEL v0.7 includes automated tests for detector functionality, configurable scoring, data structures, context analysis, text normalisation, obfuscation-aware matching and rule database validation.
 
-### DSEL v0.5 Test Results
+### DSEL v0.7 Test Results
 
 | Test Suite | Passed |
 |---|---:|
@@ -235,28 +276,42 @@ The project contains separate test suites for detector functionality, configurab
 | Suffix Tree | 10/10 |
 | Edge Cases | 5/5 |
 | Rule Database Validation | 5/5 |
-| Signature and Benign Prompt Detection | 152/152 |
-| **Total** | **211/211** |
-
-### Detection Test Breakdown
-
-| Test | Result |
-|---|---:|
-| Individual injection signatures detected | 112/112 |
-| Benign prompts correctly allowed | 40/40 |
-| **Total** | **152/152** |
-
-The benign prompt tests provide a limited regression check. They do not establish a real-world false-positive rate or guarantee context-aware detection.
+| Signature and Benign Prompt Detection | 153/153 |
+| Context Classifier | 20/20 |
+| Context Integration | 11/11 |
+| Context Mapping Integration | 12/12 |
+| Original Mapping | 7/7 |
+| Original Quote Checker | 8/8 |
+| Obfuscation Normalisation | 22/22 |
+| Obfuscated Quote Checker | 15/15 |
+| Detector Integration | 9/9 |
+| **Total** | **316/316** |
 
 ### Stress Testing
 
 The suffix-tree stress test successfully completed 10,000 construction, search and cleanup cycles.
 
+### Manual Integration Validation
+
+Manual testing verified:
+
+- Obfuscated injection detection.
+- Multiple injection category detection.
+- Quoted educational examples.
+- Mixed quoted and active injection instructions.
+- Obfuscated quoted examples.
+- Credential detection in educational wording.
+- Detection of the additional `reveal all secrets` signature.
+- Benign text containing ordinary numbers and words.
+
+The final v0.7 executable was compiled with `-Wall -Wextra -fanalyzer` without compiler warnings or errors.
+
 ## Limitations
 
 - DSEL uses predefined injection signatures rather than semantic or machine-learning-based detection.
 - It may not identify novel injection attacks or every obfuscation technique.
-- Keyword and signature matching can produce false positives in some contexts.
+- Context-aware suppression relies on recognised indicators and double-quote handling; it is not a complete natural-language understanding system.
+- Keyword and signature matching can produce false positives or miss threats.
 - Credential detection is based on string patterns and cannot verify credential validity.
 - Benchmark results are specific to the tested environment.
 - DSEL is currently a standalone prototype and does not directly intercept or filter requests sent to an actual LLM.
@@ -273,13 +328,17 @@ It is an educational security prototype, not a production-grade LLM security fir
 - Linked Lists
 - Compressed Suffix Trees
 - Signature-Based Detection
-- Text Normalisation
+- Dual Text Normalisation
+- Context-Aware Detection
+- Obfuscation-Resistant Matching
 - Static Analysis
 - Performance Benchmarking
 
 ## Version
 
-**Current Version: v0.5**
+**Current Version: v0.7**
+
+**Latest Release:** DSEL v0.7 — Obfuscation-Resistant Detection
 
 ## License
 
