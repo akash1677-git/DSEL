@@ -8,6 +8,7 @@
 #include "suffix_tree.h"
 #include "queue.h"
 #include "rules.h"
+#include "context.h"
 
 #define MAX_CATEGORY_LENGTH 50
 #define MAX_PATTERN_LENGTH 128
@@ -518,6 +519,23 @@ Decision inspectPromptWithConfig(
 
         if (searchSuffixTree(&st, normalizedPattern)) {
 
+            /*
+             * Context-aware suppression:
+             * Suppress this signature only when every occurrence
+             * is quoted and recognized safe context is present.
+             *
+             * If context analysis or mapping fails, the helper
+             * returns false and normal detection continues.
+             */
+
+            if (isSignatureQuotedInContext(prompt, pattern)) {
+
+                printf("Context Suppression: %s\n", pattern);
+                printf("Reason: Quoted example in recognized safe context.\n");
+
+                continue;
+            }
+
             printf("Suffix Tree Match: %s\n", pattern);
 
             // Record matched signature
@@ -582,7 +600,7 @@ Decision inspectPromptWithConfig(
     printf("\nDistinct injection categories detected: %d\n",
            categoryCount);
 
-    // Credential detection
+    // Credential detection remains independent of context suppression
     int credentialDetected = detectSecret(prompt);
 
     if (credentialDetected) {
