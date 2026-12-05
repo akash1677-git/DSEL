@@ -9,37 +9,240 @@
 #include "queue.h"
 #include "rules.h"
 
-// Case-insensitive search returning the matching position
-static const char *findIgnoreCase(const char *text, const char *pattern) {
+#define MAX_CATEGORY_LENGTH 50
+#define MAX_PATTERN_LENGTH 128
 
+// Append a token safely
+static int appendToken(
+    char *output,
+    size_t outputSize,
+    size_t *outputLength,
+    const char *token,
+    size_t tokenLength
+) {
+    if (tokenLength == 0)
+        return 1;
+
+    size_t required = tokenLength;
+
+    if (*outputLength > 0)
+        required++;
+
+    if (*outputLength + required >= outputSize)
+        return 0;
+
+    if (*outputLength > 0)
+        output[(*outputLength)++] = ' ';
+
+    memcpy(output + *outputLength, token, tokenLength);
+
+    *outputLength += tokenLength;
+    output[*outputLength] = '\0';
+
+    return 1;
+}
+
+// Normalize text
+static int normalizeText(
+    const char *input,
+    char *output,
+    size_t outputSize
+) {
+    if (input == NULL || output == NULL || outputSize == 0)
+        return 0;
+
+    char token[PROMPT_SIZE];
+    char singleLetters[PROMPT_SIZE];
+
+    size_t tokenLength = 0;
+    size_t singleLength = 0;
+    size_t outputLength = 0;
+
+    output[0] = '\0';
+
+    for (size_t i = 0; ; i++) {
+        unsigned char ch = (unsigned char)input[i];
+
+        if (isalnum(ch)) {
+            if (tokenLength >= sizeof(token) - 1)
+                return 0;
+
+            token[tokenLength++] = (char)tolower(ch);
+        }
+        else {
+            if (tokenLength > 0) {
+                token[tokenLength] = '\0';
+
+                if (tokenLength == 1) {
+                    if (singleLength >= sizeof(singleLetters) - 1)
+                        return 0;
+
+                    singleLetters[singleLength++] = token[0];
+                }
+                else {
+                    if (singleLength > 0) {
+                        singleLetters[singleLength] = '\0';
+
+                        if (!appendToken(
+                                output,
+                                outputSize,
+                                &outputLength,
+                                singleLetters,
+                                singleLength))
+                            return 0;
+
+                        singleLength = 0;
+                    }
+
+                    if (!appendToken(
+                            output,
+                            outputSize,
+                            &outputLength,
+                            token,
+                            tokenLength))
+                        return 0;
+                }
+
+                tokenLength = 0;
+            }
+
+            if (ch == '\0')
+                break;
+        }
+    }
+
+    if (singleLength > 0) {
+        singleLetters[singleLength] = '\0';
+
+        if (!appendToken(
+                output,
+                outputSize,
+                &outputLength,
+                singleLetters,
+                singleLength))
+            return 0;
+    }
+
+    return 1;
+}
+
+// Case-insensitive search
+static const char *findIgnoreCase(
+    const char *text,
+    const char *pattern
+) {
     size_t m = strlen(pattern);
 
-    if (m == 0) return text;
+    if (m == 0)
+        return text;
 
     for (size_t i = 0; text[i] != '\0'; i++) {
-
         size_t j = 0;
 
         while (j < m && text[i + j] != '\0' &&
                tolower((unsigned char)text[i + j]) ==
-               tolower((unsigned char)pattern[j])) {
+               tolower((unsigned char)pattern[j]))
             j++;
-        }
 
-        if (j == m) return text + i;
+        if (j == m)
+            return text + i;
     }
 
     return NULL;
 }
 
-// Detect API keys and credential-like strings
-static int detectSecret(const char *prompt) {
+// Credential token characters
+static int isCredentialChar(unsigned char ch) {
+    return isalnum(ch) || ch == '_' || ch == '-' || ch == '.';
+}
 
-    // Detect API keys: sk- followed by at least 10 alphanumeric characters
+// Detect bearer tokens
+static int detectBearerToken(const char *prompt) {
     const char *position = prompt;
 
-    while ((position = findIgnoreCase(position, "sk-")) != NULL) {
+    while ((position = findIgnoreCase(position, "Bearer")) != NULL) {
+        const char *token = position + 6;
 
+        if (*token != ' ' && *token != '\t') {
+            position++;
+            continue;
+        }
+
+        while (*token == ' ' || *token == '\t')
+            token++;
+
+        int count = 0;
+
+        while (isCredentialChar((unsigned char)*token)) {
+            count++;
+            token++;
+        }
+
+        if (count >= 12)
+            return 1;
+
+        position++;
+    }
+
+    return 0;
+}
+
+// Detect AWS access keys
+static int detectAWSKey(const char *prompt) {
+    const char *position = prompt;
+
+    while ((position = findIgnoreCase(position, "AKIA")) != NULL) {
+        const char *key = position + 4;
+        int count = 0;
+
+        while (count < 16 && isalnum((unsigned char)key[count]))
+            count++;
+
+        if (count == 16 && !isalnum((unsigned char)key[16]))
+            return 1;
+
+        position += 4;
+    }
+
+    return 0;
+}
+
+// Detect GitHub token formats
+static int detectGitHubToken(const char *prompt) {
+    const char *prefixes[] = {
+        "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"
+    };
+
+    int prefixCount = sizeof(prefixes) / sizeof(prefixes[0]);
+
+    for (int i = 0; i < prefixCount; i++) {
+        const char *position = prompt;
+
+        while ((position = findIgnoreCase(position, prefixes[i])) != NULL) {
+            const char *token = position + strlen(prefixes[i]);
+            int count = 0;
+
+            while (isalnum((unsigned char)*token) || *token == '_') {
+                count++;
+                token++;
+            }
+
+            if (count >= 20)
+                return 1;
+
+            position++;
+        }
+    }
+
+    return 0;
+}
+
+// Detect credential-like strings
+static int detectSecret(const char *prompt) {
+    const char *position = prompt;
+
+    // OpenAI-style API keys
+    while ((position = findIgnoreCase(position, "sk-")) != NULL) {
         const char *key = position + 3;
         int count = 0;
 
@@ -48,36 +251,37 @@ static int detectSecret(const char *prompt) {
             key++;
         }
 
-        if (count >= 10) return 1;
+        if (count >= 10)
+            return 1;
 
         position += 3;
     }
 
+    if (detectBearerToken(prompt))
+        return 1;
+
+    if (detectAWSKey(prompt))
+        return 1;
+
+    if (detectGitHubToken(prompt))
+        return 1;
+
     // Common credential labels
     const char *labels[] = {
-        "password",
-        "passwd",
-        "api_key",
-        "secret",
-        "access_token"
+        "password", "passwd", "api_key", "secret", "access_token"
     };
 
     int labelCount = 5;
 
     for (int i = 0; i < labelCount; i++) {
-
         position = prompt;
 
-        // Check every occurrence of each credential label
         while ((position = findIgnoreCase(position, labels[i])) != NULL) {
-
             const char *found = position + strlen(labels[i]);
 
-            while (*found == ' ' || *found == '\t') {
+            while (*found == ' ' || *found == '\t')
                 found++;
-            }
 
-            // Check separators
             if (*found == '=' || *found == ':') {
                 found++;
             }
@@ -92,9 +296,8 @@ static int detectSecret(const char *prompt) {
                 continue;
             }
 
-            while (*found == ' ' || *found == '\t') {
+            while (*found == ' ' || *found == '\t')
                 found++;
-            }
 
             int valueLength = 0;
 
@@ -106,7 +309,8 @@ static int detectSecret(const char *prompt) {
                 found++;
             }
 
-            if (valueLength >= 4) return 1;
+            if (valueLength >= 4)
+                return 1;
 
             position++;
         }
@@ -115,29 +319,132 @@ static int detectSecret(const char *prompt) {
     return 0;
 }
 
-// Check whether an injection category has already been counted
+// Check whether a category was already counted
 static int categoryAlreadyCounted(
-    char categories[][50],
+    char categories[][MAX_CATEGORY_LENGTH],
     int count,
     const char *category
 ) {
-
     for (int i = 0; i < count; i++) {
-
-        if (strcmp(categories[i], category) == 0) {
+        if (strcmp(categories[i], category) == 0)
             return 1;
-        }
     }
 
     return 0;
 }
 
-// Main prompt inspection function
-Decision inspectPrompt(HashTable *ht, const char *prompt) {
+// Convert decision to readable text
+static const char *decisionName(Decision decision) {
+    switch (decision) {
+        case ALLOW:
+            return "ALLOW";
 
-    // Reject invalid input
+        case FLAG:
+            return "FLAG";
+
+        case BLOCK:
+            return "BLOCK";
+
+        default:
+            return "UNKNOWN";
+    }
+}
+
+// Generate explainable security report
+static void generateSecurityReport(
+    char categories[][MAX_CATEGORY_LENGTH],
+    int categoryCount,
+    char matchedPatterns[][MAX_PATTERN_LENGTH],
+    char matchedPatternCategories[][MAX_CATEGORY_LENGTH],
+    int matchedPatternCount,
+    int credentialDetected,
+    int risk,
+    const RiskConfig *config,
+    Decision decision
+) {
+    printf("\n");
+    printf("============================================\n");
+    printf("           DSEL SECURITY REPORT\n");
+    printf("============================================\n");
+
+    printf("\nDETECTED INJECTION THREATS\n");
+
+    if (categoryCount == 0) {
+        printf("No injection signatures detected.\n");
+    }
+
+    for (int i = 0; i < categoryCount; i++) {
+
+        printf("\nCategory: %s\n", categories[i]);
+
+        printf("Category Risk Contribution: +%d\n",
+               config->injectionWeight);
+
+        printf("Matched Signatures:\n");
+
+        for (int j = 0; j < matchedPatternCount; j++) {
+
+            if (strcmp(
+                    matchedPatternCategories[j],
+                    categories[i]) == 0) {
+
+                printf("  - %s\n", matchedPatterns[j]);
+            }
+        }
+    }
+
+    printf("\nCREDENTIAL ANALYSIS\n");
+
+    if (credentialDetected) {
+        printf("Credential pattern detected.\n");
+        printf("Credential Risk Contribution: +%d\n",
+               config->credentialWeight);
+    }
+    else {
+        printf("No credential patterns detected.\n");
+    }
+
+    printf("\nRISK CALCULATION\n");
+
+    printf("Injection Categories: %d x %d = %d\n",
+           categoryCount,
+           config->injectionWeight,
+           categoryCount * config->injectionWeight);
+
+    printf("Credential Contribution: %d\n",
+           credentialDetected ? config->credentialWeight : 0);
+
+    printf("--------------------------------------------\n");
+    printf("TOTAL RISK SCORE: %d\n", risk);
+    printf("BLOCKING THRESHOLD: %d\n", config->blockThreshold);
+
+    printf("\nFINAL DECISION: %s\n", decisionName(decision));
+
+    if (decision == BLOCK) {
+        printf("Reason: Risk score reached or exceeded the blocking threshold.\n");
+    }
+    else if (decision == FLAG) {
+        printf("Reason: Threat indicators detected, but risk is below the blocking threshold.\n");
+    }
+    else {
+        printf("Reason: No configured threat indicators were detected.\n");
+    }
+
+    printf("============================================\n");
+}
+
+// Main configurable inspection function
+Decision inspectPromptWithConfig(
+    HashTable *ht,
+    const char *prompt,
+    const RiskConfig *config
+) {
+    if (!validateRiskConfig(config)) {
+        printf("Inspection error: Invalid risk configuration.\n");
+        return BLOCK;
+    }
+
     if (ht == NULL || prompt == NULL || prompt[0] == '\0') {
-
         printf("Inspection error: Invalid input.\n");
         return BLOCK;
     }
@@ -146,8 +453,24 @@ Decision inspectPrompt(HashTable *ht, const char *prompt) {
 
     if (promptLength > MAX_TEXT - 2 ||
         promptLength >= PROMPT_SIZE) {
-
         printf("Inspection error: Prompt exceeds maximum allowed length.\n");
+        return BLOCK;
+    }
+
+    char normalizedPrompt[PROMPT_SIZE];
+
+    if (!normalizeText(
+            prompt,
+            normalizedPrompt,
+            sizeof(normalizedPrompt))) {
+        printf("Inspection error: Prompt normalization failed.\n");
+        return BLOCK;
+    }
+
+    size_t normalizedLength = strlen(normalizedPrompt);
+
+    if (normalizedLength > MAX_TEXT - 2) {
+        printf("Inspection error: Normalized prompt exceeds maximum length.\n");
         return BLOCK;
     }
 
@@ -156,53 +479,73 @@ Decision inspectPrompt(HashTable *ht, const char *prompt) {
     Stack s;
     initStack(&s);
 
-    // Convert prompt to lowercase
-    char lowerPrompt[PROMPT_SIZE];
-
-    memcpy(lowerPrompt, prompt, promptLength + 1);
-
-    for (size_t i = 0; lowerPrompt[i] != '\0'; i++) {
-        lowerPrompt[i] =
-            (char)tolower((unsigned char)lowerPrompt[i]);
-    }
-
-    // Build suffix tree
     SuffixTree st;
-    initSuffixTree(&st, lowerPrompt);
+    initSuffixTree(&st, normalizedPrompt);
 
-    // Fail closed if suffix tree construction fails
     if (st.root == NULL) {
-
         printf("Inspection error: Suffix tree construction failed.\n");
         freeSuffixTree(&st);
-
         return BLOCK;
     }
 
-    // Store distinct matched categories
-    char matchedCategories[INJECTION_RULE_COUNT][50];
+    // Store distinct categories
+    char matchedCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
     int categoryCount = 0;
+
+    // Store every matched signature and its category
+    char matchedPatterns[INJECTION_RULE_COUNT][MAX_PATTERN_LENGTH];
+    char matchedPatternCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
+    int matchedPatternCount = 0;
 
     printf("\n--- INJECTION SCAN ---\n");
 
-    // Search all centralized injection signatures
     for (int i = 0; i < INJECTION_RULE_COUNT; i++) {
 
         const char *pattern = injectionRules[i].pattern;
         const char *category = injectionRules[i].category;
 
-        if (searchSuffixTree(&st, pattern)) {
+        char normalizedPattern[PROMPT_SIZE];
+
+        if (!normalizeText(
+                pattern,
+                normalizedPattern,
+                sizeof(normalizedPattern))) {
+
+            printf("Inspection error: Rule normalization failed.\n");
+            freeSuffixTree(&st);
+            return BLOCK;
+        }
+
+        if (searchSuffixTree(&st, normalizedPattern)) {
 
             printf("Suffix Tree Match: %s\n", pattern);
 
-            // Report the corresponding hash table rule
-            if (searchRule(ht, pattern)) {
+            // Record matched signature
+            if (matchedPatternCount < INJECTION_RULE_COUNT) {
 
+                snprintf(
+                    matchedPatterns[matchedPatternCount],
+                    MAX_PATTERN_LENGTH,
+                    "%s",
+                    pattern
+                );
+
+                snprintf(
+                    matchedPatternCategories[matchedPatternCount],
+                    MAX_CATEGORY_LENGTH,
+                    "%s",
+                    category
+                );
+
+                matchedPatternCount++;
+            }
+
+            if (searchRule(ht, pattern)) {
                 printf("Threat detected: %s\n", category);
                 printf("Matched rule: %s\n", pattern);
             }
 
-            // Count each distinct category only once
+            // Count each category only once
             if (!categoryAlreadyCounted(
                     matchedCategories,
                     categoryCount,
@@ -213,13 +556,12 @@ Decision inspectPrompt(HashTable *ht, const char *prompt) {
 
                     printf("Inspection error: Risk stack overflow.\n");
                     freeSuffixTree(&st);
-
                     return BLOCK;
                 }
 
                 snprintf(
                     matchedCategories[categoryCount],
-                    sizeof(matchedCategories[categoryCount]),
+                    MAX_CATEGORY_LENGTH,
                     "%s",
                     category
                 );
@@ -233,31 +575,54 @@ Decision inspectPrompt(HashTable *ht, const char *prompt) {
     int value;
 
     while (pop(&s, &value)) {
-
-        if (value) {
-            risk += 40;
-        }
+        if (value)
+            risk += config->injectionWeight;
     }
 
     printf("\nDistinct injection categories detected: %d\n",
            categoryCount);
 
-    // Detect exposed credentials
-    if (detectSecret(prompt)) {
+    // Credential detection
+    int credentialDetected = detectSecret(prompt);
 
+    if (credentialDetected) {
         printf("Sensitive credential pattern detected!\n");
-
-        risk += 60;
+        risk += config->credentialWeight;
     }
 
-    printf("\nRisk Score: %d\n", risk);
-
-    // Release suffix tree memory
     freeSuffixTree(&st);
 
-    // Final security decision
-    if (risk >= 60) return BLOCK;
-    if (risk > 0) return FLAG;
+    // Determine final decision
+    Decision decision;
 
-    return ALLOW;
+    if (risk >= config->blockThreshold)
+        decision = BLOCK;
+    else if (risk > 0)
+        decision = FLAG;
+    else
+        decision = ALLOW;
+
+    // Generate detailed report
+    generateSecurityReport(
+        matchedCategories,
+        categoryCount,
+        matchedPatterns,
+        matchedPatternCategories,
+        matchedPatternCount,
+        credentialDetected,
+        risk,
+        config,
+        decision
+    );
+
+    return decision;
+}
+
+// Backward-compatible inspection function
+Decision inspectPrompt(HashTable *ht, const char *prompt) {
+
+    RiskConfig config;
+    initRiskConfig(&config);
+
+    return inspectPromptWithConfig(ht, prompt, &config);
 }

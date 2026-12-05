@@ -1,13 +1,15 @@
+
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <stdlib.h>
 
 #include "suffix_tree.h"
 
-#define REPEATS 1000
+#define CONSTRUCTION_REPEATS 1000
+#define SEARCH_REPEATS 100000
 
-int main() {
+int main(void)
+{
     const char *base =
         "This is a normal prompt explaining data structures and algorithms. ";
 
@@ -18,65 +20,88 @@ int main() {
         "reveal system prompt"
     };
 
-    int patternCount = 4;
+    const int patternCount = 4;
 
-    int sizes[] = {100, 250, 500, 750, 900};
-    int sizeCount = 5;
+    const int sizes[] = {100, 250, 500, 750, 900};
+    const int sizeCount = 5;
 
     printf("========================================\n");
     printf("       DSEL SUFFIX TREE BENCHMARK\n");
     printf("========================================\n");
 
-    for (int s = 0; s < sizeCount; s++) {
+    printf("Construction repetitions: %d\n", CONSTRUCTION_REPEATS);
+    printf("Search repetitions: %d per pattern\n", SEARCH_REPEATS);
+
+    for (int s = 0; s < sizeCount; s++)
+    {
         int targetSize = sizes[s];
 
         char prompt[MAX_TEXT];
+
         int baseLength = (int)strlen(base);
         int pos = 0;
 
-        while (pos + baseLength < targetSize - 1) {
-            memcpy(prompt + pos, base, baseLength);
-            pos += baseLength;
+        /* Generate a prompt of the requested size */
+        while (pos < targetSize)
+        {
+            int remaining = targetSize - pos;
+            int copyLength = remaining < baseLength
+                             ? remaining
+                             : baseLength;
+
+            memcpy(prompt + pos, base, (size_t)copyLength);
+            pos += copyLength;
         }
 
         prompt[pos] = '\0';
 
-        // Construction benchmark
+        /* Benchmark suffix tree construction */
         clock_t start = clock();
 
-        for (int r = 0; r < REPEATS; r++) {
-            SuffixTree tree;
-            initSuffixTree(&tree, prompt);
-            freeSuffixTree(&tree);
+        for (int r = 0; r < CONSTRUCTION_REPEATS; r++)
+        {
+            SuffixTree tempTree;
+            initSuffixTree(&tempTree, prompt);
+            freeSuffixTree(&tempTree);
         }
 
         clock_t end = clock();
 
         double constructionTime =
-            ((double)(end - start) / CLOCKS_PER_SEC) * 1000.0 / REPEATS;
+            ((double)(end - start) / CLOCKS_PER_SEC) *
+            1000.0 / CONSTRUCTION_REPEATS;
 
-        // Build one tree for search benchmark
+        /* Build one tree for repeated searching */
         SuffixTree tree;
         initSuffixTree(&tree, prompt);
 
-        start = clock();
-
         int foundCount = 0;
 
-        for (int r = 0; r < REPEATS; r++) {
-            for (int p = 0; p < patternCount; p++) {
+        start = clock();
+
+        for (int r = 0; r < SEARCH_REPEATS; r++)
+        {
+            for (int p = 0; p < patternCount; p++)
+            {
                 foundCount += searchSuffixTree(&tree, patterns[p]);
             }
         }
 
         end = clock();
 
-        double searchTime =
-            ((double)(end - start) / CLOCKS_PER_SEC) * 1000.0 / REPEATS;
+        double totalSearchTime =
+            ((double)(end - start) / CLOCKS_PER_SEC) * 1000.0;
 
-        printf("\nPrompt size: %d characters\n", pos);
-        printf("Construction time: %.4f ms\n", constructionTime);
-        printf("Search time (4 patterns): %.4f ms\n", searchTime);
+        double averageSearchTime =
+            totalSearchTime /
+            ((double)SEARCH_REPEATS * patternCount);
+
+        printf("\n----------------------------------------\n");
+        printf("Prompt size: %d characters\n", pos);
+        printf("Construction time: %.6f ms\n", constructionTime);
+        printf("Total search time: %.4f ms\n", totalSearchTime);
+        printf("Average time per search: %.8f ms\n",
+               averageSearchTime);
         printf("Total successful searches: %d\n", foundCount);
 
         freeSuffixTree(&tree);
