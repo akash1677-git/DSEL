@@ -1,9 +1,10 @@
+
 #ifndef RULES_H
 #define RULES_H
 
 #include "hash_table.h"
 
-#define INJECTION_RULE_COUNT 113
+#define INJECTION_RULE_COUNT 114
 
 typedef struct {
     const char *pattern;

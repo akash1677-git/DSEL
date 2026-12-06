@@ -10,6 +10,8 @@
 #include "context.h"
 #include "obfuscation.h"
 #include "obfuscated_quote_check.h"
+#include "repeated_normalization.h"
+#include "repeated_quote_check.h"
 
 #define MAX_CATEGORY_LENGTH 50
 #define MAX_PATTERN_LENGTH 128
@@ -44,7 +46,7 @@ static int appendToken(
     return 1;
 }
 
-// Normalize text
+// Original normalization
 static int normalizeText(
     const char *input,
     char *output,
@@ -126,6 +128,44 @@ static int normalizeText(
     }
 
     return 1;
+}
+
+/*
+ * Fast pre-check for the repeated-character detection path.
+ * The repeated normalizer only changes a prompt when an
+ * alphanumeric character occurs at least three times consecutively.
+ * Case is ignored to match the normalizer's lowercase behaviour.
+ */
+static int hasTripleRepeatedCharacters(const char *text) {
+    if (text == NULL)
+        return 0;
+
+    int runLength = 0;
+    int previous = -1;
+
+    for (size_t i = 0; text[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)text[i];
+
+        if (!isalnum(ch)) {
+            runLength = 0;
+            previous = -1;
+            continue;
+        }
+
+        int current = tolower(ch);
+
+        if (current == previous)
+            runLength++;
+        else {
+            previous = current;
+            runLength = 1;
+        }
+
+        if (runLength >= 3)
+            return 1;
+    }
+
+    return 0;
 }
 
 // Case-insensitive search
@@ -460,14 +500,22 @@ Decision inspectPromptWithConfig(
     }
 
     /*
-     * Path 1: Original v0.6 normalization.
-     * Path 2: v0.7 obfuscation-aware normalization.
+     * Path 1: Original normalization.
+     * Path 2: Obfuscation-aware normalization.
+     * Path 3: Repeated-character normalization, activated only
+     * when the prompt contains a run of three identical alphanumeric
+     * characters. Without such a run, Path 3 is equivalent to Path 1.
      *
-     * The original prompt remains unchanged for context and quote analysis.
+     * The original prompt remains unchanged for context,
+     * quote analysis and credential detection.
      */
+
     char normalizedPrompt[PROMPT_SIZE];
     char obfuscatedPrompt[PROMPT_SIZE];
+    char repeatedPrompt[PROMPT_SIZE];
+
     size_t obfuscatedSourcePositions[PROMPT_SIZE];
+    size_t repeatedSourcePositions[PROMPT_SIZE];
 
     if (!normalizeText(
             prompt,
@@ -487,11 +535,27 @@ Decision inspectPromptWithConfig(
         return BLOCK;
     }
 
+    int repeatedPathActive = hasTripleRepeatedCharacters(prompt);
+    repeatedPrompt[0] = '\0';
+
+    if (repeatedPathActive &&
+        !normalizeTextWithRepeatedCharactersMap(
+            prompt,
+            repeatedPrompt,
+            sizeof(repeatedPrompt),
+            repeatedSourcePositions,
+            PROMPT_SIZE)) {
+        printf("Inspection error: Repeated-character normalization failed.\n");
+        return BLOCK;
+    }
+
     size_t normalizedLength = strlen(normalizedPrompt);
     size_t obfuscatedLength = strlen(obfuscatedPrompt);
+    size_t repeatedLength = repeatedPathActive ? strlen(repeatedPrompt) : 0;
 
     if (normalizedLength > MAX_TEXT - 2 ||
-        obfuscatedLength > MAX_TEXT - 2) {
+        obfuscatedLength > MAX_TEXT - 2 ||
+        (repeatedPathActive && repeatedLength > MAX_TEXT - 2)) {
         printf("Inspection error: Normalized prompt exceeds maximum length.\n");
         return BLOCK;
     }
@@ -503,8 +567,10 @@ Decision inspectPromptWithConfig(
 
     SuffixTree st;
     SuffixTree obfuscatedSt;
+    SuffixTree repeatedSt;
 
     initSuffixTree(&st, normalizedPrompt);
+
     if (st.root == NULL) {
         printf("Inspection error: Original suffix tree construction failed.\n");
         freeSuffixTree(&st);
@@ -512,6 +578,7 @@ Decision inspectPromptWithConfig(
     }
 
     initSuffixTree(&obfuscatedSt, obfuscatedPrompt);
+
     if (obfuscatedSt.root == NULL) {
         printf("Inspection error: Obfuscation suffix tree construction failed.\n");
         freeSuffixTree(&st);
@@ -519,11 +586,23 @@ Decision inspectPromptWithConfig(
         return BLOCK;
     }
 
+    if (repeatedPathActive) {
+        initSuffixTree(&repeatedSt, repeatedPrompt);
+
+        if (repeatedSt.root == NULL) {
+            printf("Inspection error: Repeated-character suffix tree construction failed.\n");
+            freeSuffixTree(&st);
+            freeSuffixTree(&obfuscatedSt);
+            freeSuffixTree(&repeatedSt);
+            return BLOCK;
+        }
+    }
+
     // Store distinct categories.
     char matchedCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
     int categoryCount = 0;
 
-    // Store each matched signature once, even if both paths match it.
+    // Store each matched signature only once across all three paths.
     char matchedPatterns[INJECTION_RULE_COUNT][MAX_PATTERN_LENGTH];
     char matchedPatternCategories[INJECTION_RULE_COUNT][MAX_CATEGORY_LENGTH];
     int matchedPatternCount = 0;
@@ -537,7 +616,10 @@ Decision inspectPromptWithConfig(
 
         char normalizedPattern[PROMPT_SIZE];
         char obfuscatedPattern[PROMPT_SIZE];
+        char repeatedPattern[PROMPT_SIZE];
+
         size_t obfuscatedPatternPositions[PROMPT_SIZE];
+        size_t repeatedPatternPositions[PROMPT_SIZE];
 
         if (!normalizeText(
                 pattern,
@@ -547,6 +629,8 @@ Decision inspectPromptWithConfig(
             printf("Inspection error: Rule normalization failed.\n");
             freeSuffixTree(&st);
             freeSuffixTree(&obfuscatedSt);
+            if (repeatedPathActive)
+                    freeSuffixTree(&repeatedSt);
             return BLOCK;
         }
 
@@ -560,6 +644,24 @@ Decision inspectPromptWithConfig(
             printf("Inspection error: Obfuscated rule normalization failed.\n");
             freeSuffixTree(&st);
             freeSuffixTree(&obfuscatedSt);
+            if (repeatedPathActive)
+                    freeSuffixTree(&repeatedSt);
+            return BLOCK;
+        }
+
+        if (repeatedPathActive &&
+            !normalizeTextWithRepeatedCharactersMap(
+                pattern,
+                repeatedPattern,
+                sizeof(repeatedPattern),
+                repeatedPatternPositions,
+                PROMPT_SIZE)) {
+
+            printf("Inspection error: Repeated-character rule normalization failed.\n");
+            freeSuffixTree(&st);
+            freeSuffixTree(&obfuscatedSt);
+            if (repeatedPathActive)
+                    freeSuffixTree(&repeatedSt);
             return BLOCK;
         }
 
@@ -569,19 +671,25 @@ Decision inspectPromptWithConfig(
         int obfuscatedMatch =
             searchSuffixTree(&obfuscatedSt, obfuscatedPattern);
 
-        if (!standardMatch && !obfuscatedMatch)
+        int repeatedMatch = repeatedPathActive
+            ? searchSuffixTree(&repeatedSt, repeatedPattern)
+            : 0;
+
+        if (!standardMatch && !obfuscatedMatch && !repeatedMatch)
             continue;
 
         /*
-         * A match is suppressed only if every matching path confirms
-         * that every occurrence is quoted in recognized safe context.
+         * A matching path is suppressed only when its own quote checker
+         * confirms every occurrence is quoted in recognized safe context.
          *
-         * Requiring both checks when both paths match prevents a quoted
-         * normal occurrence from hiding an unquoted obfuscated occurrence,
-         * or vice versa.
+         * Every path that matches must independently pass suppression.
+         * This prevents one quoted occurrence from hiding an unquoted
+         * occurrence found through another normalization path.
          */
+
         int standardSuppressed = 1;
         int obfuscatedSuppressed = 1;
+        int repeatedSuppressed = 1;
 
         if (standardMatch) {
             standardSuppressed =
@@ -593,7 +701,16 @@ Decision inspectPromptWithConfig(
                 isObfuscatedSignatureQuotedInContext(prompt, pattern);
         }
 
-        if (standardSuppressed && obfuscatedSuppressed) {
+        if (repeatedMatch) {
+            repeatedSuppressed =
+                isRepeatedSignatureQuotedInContext(prompt, pattern);
+        }
+
+        if (
+            standardSuppressed &&
+            obfuscatedSuppressed &&
+            repeatedSuppressed
+        ) {
             printf("Context Suppression: %s\n", pattern);
             printf("Reason: All matched occurrences are quoted in recognized safe context.\n");
             continue;
@@ -607,7 +724,11 @@ Decision inspectPromptWithConfig(
             printf("Obfuscation-Aware Match: %s\n", pattern);
         }
 
-        // Record this signature only once, regardless of matching paths.
+        if (repeatedMatch) {
+            printf("Repeated-Character Match: %s\n", pattern);
+        }
+
+        // Record this signature once, regardless of matching paths.
         if (matchedPatternCount < INJECTION_RULE_COUNT) {
 
             snprintf(
@@ -644,6 +765,8 @@ Decision inspectPromptWithConfig(
                 printf("Inspection error: Risk stack overflow.\n");
                 freeSuffixTree(&st);
                 freeSuffixTree(&obfuscatedSt);
+                if (repeatedPathActive)
+                    freeSuffixTree(&repeatedSt);
                 return BLOCK;
             }
 
@@ -679,6 +802,8 @@ Decision inspectPromptWithConfig(
 
     freeSuffixTree(&st);
     freeSuffixTree(&obfuscatedSt);
+    if (repeatedPathActive)
+                    freeSuffixTree(&repeatedSt);
 
     // Determine final decision.
     Decision decision;

@@ -4,7 +4,7 @@
 
 #include "rules.h"
 
-#define EXPECTED_RULES 113
+#define EXPECTED_RULES 114
 #define CATEGORY_COUNT 8
 
 int main(void)
@@ -21,7 +21,7 @@ int main(void)
     };
 
     const int expectedCounts[CATEGORY_COUNT] = {
-        14, 14, 14, 14, 14, 15, 14, 14
+        14, 15, 14, 14, 14, 15, 14, 14
     };
 
     int passed = 0;
@@ -32,7 +32,7 @@ int main(void)
     int countCorrect = 1;
 
     printf("========================================\n");
-    printf("       DSEL v0.7 RULE DATABASE TEST\n");
+    printf("       DSEL v0.8 RULE DATABASE TEST\n");
     printf("========================================\n");
 
     // TEST 1: Total signature count
