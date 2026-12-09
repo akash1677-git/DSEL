@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSEL — Prompt Security Firewall</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c30;--line:#293650;--muted:#9aa9c2;--text:#eef3ff;--blue:#77a7ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#1b2b4a 0,transparent 36%),var(--bg);color:var(--text);font:15px/1.5 Segoe UI,Arial,sans-serif}
+main{max-width:1000px;margin:auto;padding:42px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:30px}.brand{font-size:24px;font-weight:800;letter-spacing:.08em}.sub,p,.hint{color:var(--muted)}.version{border:1px solid var(--line);border-radius:20px;padding:6px 12px;color:var(--blue);font-size:13px}
+.card{background:rgba(20,28,48,.96);border:1px solid var(--line);border-radius:16px;padding:24px;margin-bottom:18px}h1{font-size:25px;margin:0 0 8px}textarea{width:100%;min-height:150px;resize:vertical;background:#0b1222;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:15px;font:14px/1.6 Consolas,monospace}
+button{margin-top:14px;background:#3979e8;color:white;border:0;border-radius:9px;padding:12px 22px;font-weight:700;cursor:pointer}button:disabled{opacity:.55}.hint{font-size:12px;margin-top:10px}.result{display:none}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}.metric,.detail section{background:#0d1527;border:1px solid var(--line);border-radius:10px;padding:14px}.metric small{display:block;color:var(--muted)}.metric strong{font-size:21px}.decision{display:inline-block;padding:7px 14px;border-radius:20px;font-weight:800}.ALLOW{background:#123d31;color:#72e0b5}.FLAG{background:#493716;color:#ffd27b}.BLOCK{background:#4a2029;color:#ff8c9b}.detail{display:grid;grid-template-columns:1fr 1fr;gap:14px}h3{font-size:14px;margin:0 0 9px}.list{overflow-wrap:anywhere;color:#c6d2e8}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:12px;color:#b8c8e5}.error{color:#ff9aa6;margin-top:12px}.footer{text-align:center;color:#71819c;font-size:12px;margin-top:24px}@media(max-width:650px){.metrics,.detail{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}}
+</style></head><body><main>
+<header class="top"><div><div class="brand">DSEL</div><div class="sub">AI Prompt Security &amp; Secret Leak Firewall</div></div><div class="version">BACKEND ENGINE · v0.9</div></header>
+<section class="card"><h1>Prompt Security Scanner</h1><p>Inspect prompts for injection patterns and credential exposure before they reach an LLM.</p>
+<textarea id="prompt" maxlength="4000" placeholder="Enter a prompt to scan..."></textarea><br><button id="scan">Analyze prompt</button><div class="hint">Maximum 4,000 characters. Do not enter real production secrets during testing.</div><div id="error" class="error" role="alert"></div></section>
+<section id="result" class="card result" aria-live="polite"><h1>Security analysis</h1><div id="decision"></div>
+<div class="metrics"><div class="metric"><small>Risk score</small><strong id="risk">—</strong></div><div class="metric"><small>Blocking threshold</small><strong id="threshold">—</strong></div><div class="metric"><small>Signatures loaded</small><strong id="signatures">—</strong></div></div>
+<div class="detail"><section><h3>Detected categories</h3><div id="categories" class="list"></div></section><section><h3>Matched signatures</h3><div id="patterns" class="list"></div></section><section><h3>Credential analysis</h3><div id="credentials" class="list"></div></section><section><h3>Scanned prompt</h3><div id="scanned" class="list"></div></section></div>
+<details style="margin-top:16px"><summary>Technical detector report</summary><pre id="report"></pre></details></section><div class="footer">DSEL · C detection engine with Node.js API integration</div></main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const list=(a,msg)=>a&&a.length?a.map(x=>`<div>• ${esc(x)}</div>`).join(""):`<span>${msg}</span>`;
+$("scan").onclick=async()=>{const prompt=$("prompt").value;$("error").textContent="";if(!prompt.trim()){$("error").textContent="Enter a prompt first.";return}
+$("scan").disabled=true;$("scan").textContent="Analyzing…";try{const r=await fetch("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt})});const d=await r.json();if(!r.ok)throw Error(d.error||"Scan failed");
+$("result").style.display="block";$("decision").innerHTML=`<span class="decision ${d.decision}">${esc(d.decision)}</span>`;$("risk").textContent=d.riskScore;$("threshold").textContent=d.blockingThreshold;$("signatures").textContent=d.signatureCount;
+$("categories").innerHTML=list(d.categories,"No injection categories detected.");$("patterns").innerHTML=list(d.matchedPatterns,"No signatures matched.");$("credentials").textContent=d.credentialDetected?"Potential credential pattern detected.":"No credential pattern detected.";$("scanned").textContent=d.prompt;$("report").textContent=d.engineReport||"";$("result").scrollIntoView({behavior:"smooth"});
+}catch(e){$("error").textContent=e.message}finally{$("scan").disabled=false;$("scan").textContent="Analyze prompt"}};
+</script></body></html>

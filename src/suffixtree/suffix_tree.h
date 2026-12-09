@@ -2,7 +2,7 @@
 #ifndef SUFFIX_TREE_H
 #define SUFFIX_TREE_H
 
-#define MAX_TEXT 1000
+#define MAX_TEXT 4096
 #define MAX_NODES 2000
 
 typedef struct SuffixNode {

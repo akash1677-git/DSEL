@@ -2,7 +2,7 @@
 #define QUEUE_H
 
 #define QUEUE_SIZE 20
-#define PROMPT_SIZE 1000
+#define PROMPT_SIZE 4096
 
 typedef struct {
     char prompts[QUEUE_SIZE][PROMPT_SIZE];
