@@ -1,10 +1,10 @@
-
 #ifndef RULES_H
 #define RULES_H
 
 #include "hash_table.h"
 
-#define INJECTION_RULE_COUNT 114
+/* v0.10 batch 1: 114 original + 128 additional signatures. */
+#define INJECTION_RULE_COUNT 242
 
 typedef struct {
     const char *pattern;
@@ -13,6 +13,11 @@ typedef struct {
 
 extern const SecurityRule injectionRules[INJECTION_RULE_COUNT];
 
-void loadSecurityRules(HashTable *ht);
+/*
+ * Returns:
+ *  - Number of successfully inserted rules on success.
+ *  - -1 if any rule fails to load.
+ */
+int loadSecurityRules(HashTable *ht);
 
 #endif

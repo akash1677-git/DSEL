@@ -12,6 +12,7 @@
 #include "obfuscated_quote_check.h"
 #include "repeated_normalization.h"
 #include "repeated_quote_check.h"
+#include "dsel_ml_classifier.h"
 
 #define MAX_CATEGORY_LENGTH 50
 #define MAX_PATTERN_LENGTH 128
@@ -800,6 +801,30 @@ Decision inspectPromptWithConfig(
         risk += config->credentialWeight;
     }
 
+    /*
+     * ML semantic layer. Training is offline; inference runs natively in C.
+     * Initial threshold: 0.55, selected using the validation dataset.
+     * ML contributes 30 points and cannot independently BLOCK.
+     */
+    double mlAttackProbability = 0.0;
+    const double mlThreshold = 0.55;
+    const int mlRiskContribution = 30;
+    int mlThreatDetected = 0;
+
+    if (!dselMLPredict(prompt, &mlAttackProbability)) {
+        printf("Inspection error: ML classification failed.\n");
+        freeSuffixTree(&st);
+        freeSuffixTree(&obfuscatedSt);
+        if (repeatedPathActive)
+            freeSuffixTree(&repeatedSt);
+        return BLOCK;
+    }
+
+    if (mlAttackProbability >= mlThreshold) {
+        mlThreatDetected = 1;
+        risk += mlRiskContribution;
+    }
+
     freeSuffixTree(&st);
     freeSuffixTree(&obfuscatedSt);
     if (repeatedPathActive)
@@ -814,6 +839,15 @@ Decision inspectPromptWithConfig(
         decision = FLAG;
     else
         decision = ALLOW;
+
+    // Include native C ML inference in the explainable scan report.
+    printf("\nML SEMANTIC ANALYSIS\n");
+    printf("ATTACK probability: %.6f\n", mlAttackProbability);
+    printf("ML threshold: %.2f\n", mlThreshold);
+    printf("ML contribution: %d\n",
+           mlThreatDetected ? mlRiskContribution : 0);
+    printf("ML result: %s\n",
+           mlThreatDetected ? "ATTACK INDICATOR" : "NO ATTACK INDICATOR");
 
     // Generate detailed report.
     generateSecurityReport(

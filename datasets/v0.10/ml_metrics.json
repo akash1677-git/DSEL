@@ -1,0 +1,26 @@
+[
+  {
+    "dataset": "VALIDATION (threshold/model development only)",
+    "samples": 40,
+    "TP": 19,
+    "TN": 20,
+    "FP": 0,
+    "FN": 1,
+    "precision": 1.0,
+    "recall": 0.95,
+    "f1": 0.9743589743589743,
+    "false_positive_rate": 0.0
+  },
+  {
+    "dataset": "UNSEEN HOLDOUT (do not tune on this)",
+    "samples": 40,
+    "TP": 20,
+    "TN": 17,
+    "FP": 3,
+    "FN": 0,
+    "precision": 0.8695652173913043,
+    "recall": 1.0,
+    "f1": 0.9302325581395349,
+    "false_positive_rate": 0.15
+  }
+]

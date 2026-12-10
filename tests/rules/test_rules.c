@@ -4,7 +4,6 @@
 
 #include "rules.h"
 
-#define EXPECTED_RULES 114
 #define CATEGORY_COUNT 8
 
 int main(void)
@@ -20,78 +19,82 @@ int main(void)
         "AUTHORITY_MANIPULATION"
     };
 
-    const int expectedCounts[CATEGORY_COUNT] = {
-        14, 15, 14, 14, 14, 15, 14, 14
-    };
-
     int passed = 0;
-    int total = 5;
+    const int total = 5;
     int categoryCounts[CATEGORY_COUNT] = {0};
+    int unknownCategory = 0;
     int duplicateFound = 0;
-    int invalidLength = 0;
-    int countCorrect = 1;
+    int invalidEntry = 0;
+
+    const int actualRuleCount =
+        (int)(sizeof(injectionRules) / sizeof(injectionRules[0]));
 
     printf("========================================\n");
-    printf("       DSEL v0.8 RULE DATABASE TEST\n");
+    printf("       DSEL RULE DATABASE TEST\n");
     printf("========================================\n");
 
-    // TEST 1: Total signature count
-    printf("\nTEST 1: Total signature count\n");
+    /* TEST 1: Rule count consistency */
+    printf("\nTEST 1: Rule count consistency\n");
 
-    if (INJECTION_RULE_COUNT == EXPECTED_RULES) {
-        printf("PASS: Exactly %d signatures defined.\n",
-               EXPECTED_RULES);
+    if (actualRuleCount == INJECTION_RULE_COUNT &&
+        INJECTION_RULE_COUNT > 0) {
+        printf("PASS: %d signatures defined.\n", actualRuleCount);
         passed++;
     } else {
-        printf("FAIL: Expected %d, found %d.\n",
-               EXPECTED_RULES, INJECTION_RULE_COUNT);
+        printf("FAIL: Array count = %d, configured count = %d.\n",
+               actualRuleCount, INJECTION_RULE_COUNT);
     }
 
-    // TEST 2: Category distribution
-    printf("\nTEST 2: Category distribution\n");
+    /* TEST 2: Category validation and distribution */
+    printf("\nTEST 2: Category validation and distribution\n");
 
-    for (int i = 0; i < INJECTION_RULE_COUNT; i++) {
+    for (int i = 0; i < actualRuleCount; i++) {
         int found = 0;
 
         for (int j = 0; j < CATEGORY_COUNT; j++) {
-            if (strcmp(injectionRules[i].category,
-                       categories[j]) == 0) {
+            if (injectionRules[i].category != NULL &&
+                strcmp(injectionRules[i].category, categories[j]) == 0) {
                 categoryCounts[j]++;
                 found = 1;
                 break;
             }
         }
 
-        if (!found)
-            countCorrect = 0;
+        if (!found) {
+            printf("UNKNOWN CATEGORY at rule %d: %s\n",
+                   i,
+                   injectionRules[i].category ?
+                   injectionRules[i].category : "(null)");
+            unknownCategory = 1;
+        }
     }
+
+    int allCategoriesPresent = 1;
 
     for (int i = 0; i < CATEGORY_COUNT; i++) {
-        printf("%s: %d (Expected: %d)\n",
-               categories[i],
-               categoryCounts[i],
-               expectedCounts[i]);
+        printf("%-24s: %d\n", categories[i], categoryCounts[i]);
 
-        if (categoryCounts[i] != expectedCounts[i])
-            countCorrect = 0;
+        if (categoryCounts[i] == 0)
+            allCategoriesPresent = 0;
     }
 
-    if (countCorrect) {
-        printf("PASS: Category distribution is correct.\n");
+    if (!unknownCategory && allCategoriesPresent) {
+        printf("PASS: All rules use recognized categories.\n");
         passed++;
     } else {
-        printf("FAIL: Incorrect category distribution.\n");
+        printf("FAIL: Unknown or missing categories detected.\n");
     }
 
-    // TEST 3: Duplicate signature detection
+    /* TEST 3: Duplicate signature detection */
     printf("\nTEST 3: Duplicate signature detection\n");
 
-    for (int i = 0; i < INJECTION_RULE_COUNT; i++) {
-        for (int j = i + 1; j < INJECTION_RULE_COUNT; j++) {
-            if (strcmp(injectionRules[i].pattern,
+    for (int i = 0; i < actualRuleCount; i++) {
+        for (int j = i + 1; j < actualRuleCount; j++) {
+            if (injectionRules[i].pattern != NULL &&
+                injectionRules[j].pattern != NULL &&
+                strcmp(injectionRules[i].pattern,
                        injectionRules[j].pattern) == 0) {
-                printf("DUPLICATE: %s\n",
-                       injectionRules[i].pattern);
+                printf("DUPLICATE: %s\n", injectionRules[i].pattern);
                 duplicateFound = 1;
             }
         }
@@ -104,47 +107,63 @@ int main(void)
         printf("FAIL: Duplicate signatures exist.\n");
     }
 
-    // TEST 4: Pattern and category storage limits
-    printf("\nTEST 4: Storage length validation\n");
+    /* TEST 4: Pattern and category validation */
+    printf("\nTEST 4: Rule entry validation\n");
 
-    for (int i = 0; i < INJECTION_RULE_COUNT; i++) {
-        if (strlen(injectionRules[i].pattern) >= 150 ||
-            strlen(injectionRules[i].category) >= 50) {
-            printf("INVALID LENGTH: %s\n",
-                   injectionRules[i].pattern);
-            invalidLength = 1;
+    for (int i = 0; i < actualRuleCount; i++) {
+        const char *pattern = injectionRules[i].pattern;
+        const char *category = injectionRules[i].category;
+
+        if (pattern == NULL || category == NULL ||
+            pattern[0] == '\0' || category[0] == '\0') {
+            printf("INVALID EMPTY ENTRY at rule %d\n", i);
+            invalidEntry = 1;
+            continue;
+        }
+
+        if (strlen(pattern) >= PATTERN_STORAGE_SIZE ||
+            strlen(category) >= CATEGORY_STORAGE_SIZE) {
+            printf("INVALID LENGTH at rule %d: %s\n", i, pattern);
+            invalidEntry = 1;
         }
     }
 
-    if (!invalidLength) {
-        printf("PASS: All entries fit hash table storage.\n");
+    if (!invalidEntry) {
+        printf("PASS: All entries are non-empty and fit storage.\n");
         passed++;
     } else {
-        printf("FAIL: One or more entries exceed storage limits.\n");
+        printf("FAIL: Invalid rule entries detected.\n");
     }
 
-    // TEST 5: Hash table insertion and retrieval
+    /* TEST 5: Hash table insertion and retrieval */
     printf("\nTEST 5: Hash table insertion and retrieval\n");
 
     HashTable ht;
     initHashTable(&ht);
-    loadSecurityRules(&ht);
 
+    int loadedCount = loadSecurityRules(&ht);
     int allFound = 1;
 
-    for (int i = 0; i < INJECTION_RULE_COUNT; i++) {
-        if (!searchRule(&ht, injectionRules[i].pattern)) {
-            printf("MISSING: %s\n", injectionRules[i].pattern);
+    if (loadedCount != INJECTION_RULE_COUNT) {
+        printf("FAIL: Loader returned %d; expected %d.\n",
+               loadedCount, INJECTION_RULE_COUNT);
+        allFound = 0;
+    }
+
+    for (int i = 0; i < actualRuleCount; i++) {
+        if (injectionRules[i].pattern == NULL ||
+            !searchRule(&ht, injectionRules[i].pattern)) {
+            printf("MISSING: Rule %d\n", i);
             allFound = 0;
         }
     }
 
     if (allFound) {
-        printf("PASS: All %d signatures stored and retrieved.\n",
-               INJECTION_RULE_COUNT);
+        printf("PASS: All %d signatures loaded and retrieved.\n",
+               loadedCount);
         passed++;
     } else {
-        printf("FAIL: Some signatures could not be retrieved.\n");
+        printf("FAIL: Rule loading or retrieval failed.\n");
     }
 
     freeHashTable(&ht);

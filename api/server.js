@@ -8,6 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 const FRONTEND = path.join(ROOT, "frontend");
 const ENGINE = path.join(ROOT, "build", "dsel_api.exe");
 const PORT = Number(process.env.PORT || 3000);
+const VERSION = "0.10.0";
 
 function send(res, status, data, type = "application/json; charset=utf-8") {
   res.writeHead(status, {
@@ -63,6 +64,22 @@ function runEngine(prompt) {
         );
       }
 
+      const signatureCountMatch = out.match(
+        /^\s*SIGNATURE COUNT:\s*(\d+)\s*$/m
+      );
+
+      if (!signatureCountMatch) {
+        return reject(
+          new Error("Could not parse signature count from engine.")
+        );
+      }
+
+      const signatureCount = Number(signatureCountMatch[1]);
+
+      if (!Number.isSafeInteger(signatureCount) || signatureCount < 0) {
+        return reject(new Error("Engine returned an invalid signature count."));
+      }
+
       const decision = out.match(
         /FINAL DECISION:\s*(ALLOW|FLAG|BLOCK)/i
       )?.[1]?.toUpperCase();
@@ -75,6 +92,22 @@ function runEngine(prompt) {
         out.match(/BLOCKING THRESHOLD:\s*(\d+)/i)?.[1] ?? 60
       );
 
+      const mlProbabilityMatch = out.match(
+        /ATTACK probability:\s*([0-9]*\.?[0-9]+)/i
+      );
+
+      const mlThresholdMatch = out.match(
+        /ML threshold:\s*([0-9]*\.?[0-9]+)/i
+      );
+
+      const mlContributionMatch = out.match(
+        /ML contribution:\s*(\d+)/i
+      );
+
+      const mlResultMatch = out.match(
+        /ML result:\s*(ATTACK INDICATOR|NO ATTACK INDICATOR)/i
+      );
+
       const categories = [
         ...new Set(
           [...out.matchAll(/^[ \t]*Category:[ \t]*(.+)$/gm)]
@@ -82,7 +115,6 @@ function runEngine(prompt) {
         )
       ];
 
-      // Extract matched signatures category by category.
       const matchedPatterns = [];
       let readingSignatures = false;
 
@@ -92,8 +124,10 @@ function runEngine(prompt) {
           continue;
         }
 
-        if (/^[ \t]*Category:/.test(line) ||
-            /^[ \t]*CREDENTIAL ANALYSIS/.test(line)) {
+        if (
+          /^[ \t]*Category:/.test(line) ||
+          /^[ \t]*CREDENTIAL ANALYSIS/.test(line)
+        ) {
           readingSignatures = false;
           continue;
         }
@@ -121,7 +155,24 @@ function runEngine(prompt) {
         categories,
         matchedPatterns: [...new Set(matchedPatterns)],
         credentialDetected,
-        signatureCount: 114,
+        signatureCount,
+
+        mlAttackProbability: mlProbabilityMatch
+          ? Number(mlProbabilityMatch[1])
+          : null,
+
+        mlThreshold: mlThresholdMatch
+          ? Number(mlThresholdMatch[1])
+          : null,
+
+        mlContribution: mlContributionMatch
+          ? Number(mlContributionMatch[1])
+          : null,
+
+        mlResult: mlResultMatch
+          ? mlResultMatch[1].toUpperCase()
+          : null,
+
         engineReport: out
       });
     });
@@ -138,7 +189,7 @@ const server = http.createServer((req, res) => {
     return send(res, 200, {
       status: "ok",
       service: "DSEL API",
-      version: "0.9.0"
+      version: VERSION
     });
   }
 
@@ -178,18 +229,19 @@ const server = http.createServer((req, res) => {
           prompt: parsed.prompt,
           ...result
         });
-      } catch (error) {
-  if (error instanceof SyntaxError) {
-    return send(res, 400, {
-      error: "Invalid JSON request body."
-    });
-  }
 
-  return send(res, 500, {
-    error: "DSEL scan failed.",
-    details: error.message
-  });
-}
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          return send(res, 400, {
+            error: "Invalid JSON request body."
+          });
+        }
+
+        return send(res, 500, {
+          error: "DSEL scan failed.",
+          details: error.message
+        });
+      }
     });
 
     return;
@@ -235,5 +287,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`DSEL v0.9 running at http://localhost:${PORT}`);
+  console.log(`DSEL v${VERSION} running at http://localhost:${PORT}`);
 });

@@ -5,21 +5,21 @@
 
 #include "hash_table.h"
 
-// Hash function using polynomial hashing
-static int hashFunction(const char *pattern) {
-
+/* Polynomial hash function */
+static unsigned int hashFunction(const char *pattern)
+{
     unsigned long hash = 0;
 
     for (size_t i = 0; pattern[i] != '\0'; i++) {
         hash = (hash * 31 + (unsigned char)pattern[i]) % TABLE_SIZE;
     }
 
-    return (int)hash;
+    return (unsigned int)hash;
 }
 
-// Initialize hash table
-void initHashTable(HashTable *ht) {
-
+/* Initialize every bucket */
+void initHashTable(HashTable *ht)
+{
     if (ht == NULL)
         return;
 
@@ -28,112 +28,108 @@ void initHashTable(HashTable *ht) {
     }
 }
 
-// Insert a security rule
-void insertRule(HashTable *ht,
-                const char *pattern,
-                const char *category) {
-
-    if (ht == NULL || pattern == NULL ||
-        category == NULL || pattern[0] == '\0' ||
+/* Insert a security rule */
+int insertRule(HashTable *ht,
+               const char *pattern,
+               const char *category)
+{
+    if (ht == NULL ||
+        pattern == NULL ||
+        category == NULL ||
+        pattern[0] == '\0' ||
         category[0] == '\0') {
-        return;
+        return -1;
     }
 
-    int index = hashFunction(pattern);
+    /* Reject entries that would be truncated */
+    if (strlen(pattern) >= PATTERN_STORAGE_SIZE ||
+        strlen(category) >= CATEGORY_STORAGE_SIZE) {
+        return -1;
+    }
 
-    // Prevent duplicate patterns
-    Node *temp = ht->table[index];
+    unsigned int index = hashFunction(pattern);
 
-    while (temp != NULL) {
+    /* Prevent duplicate patterns */
+    Node *current = ht->table[index];
 
-        if (strcmp(temp->pattern, pattern) == 0) {
-            return;
+    while (current != NULL) {
+        if (strcmp(current->pattern, pattern) == 0) {
+            return 0;
         }
 
-        temp = temp->next;
+        current = current->next;
     }
 
     Node *newNode = malloc(sizeof(Node));
 
     if (newNode == NULL) {
-        fprintf(stderr, "Memory allocation failed!\n");
-        return;
+        return -1;
     }
 
-    snprintf(newNode->pattern,
-             sizeof(newNode->pattern),
-             "%s", pattern);
-
-    snprintf(newNode->category,
-             sizeof(newNode->category),
-             "%s", category);
+    strcpy(newNode->pattern, pattern);
+    strcpy(newNode->category, category);
 
     newNode->next = ht->table[index];
     ht->table[index] = newNode;
+
+    return 1;
 }
 
-// Search for a rule
-int searchRule(HashTable *ht, const char *pattern) {
-
+/* Search for a rule */
+int searchRule(HashTable *ht, const char *pattern)
+{
     if (ht == NULL || pattern == NULL || pattern[0] == '\0')
         return 0;
 
-    int index = hashFunction(pattern);
+    unsigned int index = hashFunction(pattern);
 
-    Node *temp = ht->table[index];
+    Node *current = ht->table[index];
 
-    while (temp != NULL) {
-
-        if (strcmp(temp->pattern, pattern) == 0) {
+    while (current != NULL) {
+        if (strcmp(current->pattern, pattern) == 0) {
             return 1;
         }
 
-        temp = temp->next;
+        current = current->next;
     }
 
     return 0;
 }
 
-// Display all security rules
-void displayRules(HashTable *ht) {
-
+/* Display all security rules */
+void displayRules(HashTable *ht)
+{
     if (ht == NULL)
         return;
 
     printf("\n--- SECURITY RULES ---\n");
 
     for (int i = 0; i < TABLE_SIZE; i++) {
+        Node *current = ht->table[i];
 
-        Node *temp = ht->table[i];
-
-        while (temp != NULL) {
-
+        while (current != NULL) {
             printf("[%s] %s\n",
-                   temp->category,
-                   temp->pattern);
+                   current->category,
+                   current->pattern);
 
-            temp = temp->next;
+            current = current->next;
         }
     }
 }
 
-// Free all allocated memory
-void freeHashTable(HashTable *ht) {
-
+/* Release all allocated nodes */
+void freeHashTable(HashTable *ht)
+{
     if (ht == NULL)
         return;
 
     for (int i = 0; i < TABLE_SIZE; i++) {
+        Node *current = ht->table[i];
 
-        Node *temp = ht->table[i];
-
-        while (temp != NULL) {
-
-            Node *next = temp->next;
-
-            free(temp);
-
-            temp = next;
+        while (current != NULL) {
+            Node *next = current->next;
+            free(current);
+            current = next;
         }
 
         ht->table[i] = NULL;

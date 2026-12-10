@@ -8,16 +8,26 @@
 #include "suffix_tree.h"
 #include "rules.h"
 
-int main(void) {
-
+int main(void)
+{
     HashTable ht;
     Queue q;
 
     initHashTable(&ht);
     initQueue(&q);
 
-    // Load centralized security rules
-    loadSecurityRules(&ht);
+    /* Load and verify the complete security rule database. */
+    int loadedRules = loadSecurityRules(&ht);
+
+    if (loadedRules != INJECTION_RULE_COUNT) {
+        fprintf(stderr,
+                "Error: Rule database loading failed. Expected %d rules, loaded %d.\n",
+                INJECTION_RULE_COUNT,
+                loadedRules);
+
+        freeHashTable(&ht);
+        return 1;
+    }
 
     char prompt[PROMPT_SIZE];
     char processed[PROMPT_SIZE];
@@ -27,8 +37,7 @@ int main(void) {
     printf("       DSEL SECURITY ENGINE\n");
     printf("=================================\n");
 
-    printf("\nLoaded %d injection signatures.\n",
-           INJECTION_RULE_COUNT);
+    printf("\nLoaded %d injection signatures.\n", loadedRules);
 
     while (1) {
 
@@ -39,7 +48,7 @@ int main(void) {
             break;
         }
 
-        // Check for oversized input
+        /* Check for oversized input. */
         if (strchr(prompt, '\n') == NULL) {
 
             int ch = getchar();
@@ -55,34 +64,29 @@ int main(void) {
             }
         }
 
-        // Remove newline and carriage return
+        /* Remove newline and carriage return. */
         prompt[strcspn(prompt, "\r\n")] = '\0';
 
-        // Reject empty input
         if (prompt[0] == '\0') {
             printf("\nError: Empty prompt is not allowed.\n");
             continue;
         }
 
-        // Enforce suffix tree input limit
         if (strlen(prompt) > MAX_TEXT - 2) {
             printf("\nError: Prompt exceeds maximum allowed length.\n");
             continue;
         }
 
-        // Enqueue prompt
         if (!enqueue(&q, prompt)) {
             printf("\nQueue is full!\n");
             break;
         }
 
-        // Dequeue prompt
         if (!dequeue(&q, processed)) {
             printf("\nError: Queue processing failed.\n");
             break;
         }
 
-        // Inspect prompt
         Decision result = inspectPrompt(&ht, processed);
 
         printf("\nPrompt: %s\n", processed);
@@ -102,7 +106,6 @@ int main(void) {
                 break;
         }
 
-        // Ask whether the user wants to continue
         while (1) {
 
             printf("\nWould you like to enter another prompt? [y/n]: ");
@@ -130,8 +133,6 @@ int main(void) {
     }
 
 cleanup:
-
     freeHashTable(&ht);
-
     return 0;
 }
